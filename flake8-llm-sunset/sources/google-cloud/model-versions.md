@@ -1,6 +1,7 @@
-This document defines key terms related to the lifecycle stages and important dates for generally available Gemini and embedding models that are available on Google Cloud Gemini Enterprise Agent Platform. It also gives you the recommended upgrades for the models and points you to available migration paths.
-
-<br />
+This document defines key terms related to the lifecycle stages and important
+dates for generally available Gemini and embedding models that are
+available on Google Cloud Gemini Enterprise Agent Platform. It also gives you the recommended
+upgrades for the models and points you to available migration paths.
 
 ## Latest available models
 
