@@ -13,12 +13,22 @@ from flake8_llm_sunset.checker import (
 
 @pytest.fixture(autouse=True)
 def model_catalog(monkeypatch):
-    catalog = ModelCatalog.from_json("""{
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+    catalog = ModelCatalog.from_json(
+        """{
         "gemini-test": {"shutdown_date": "2026-10-20", "earliest": false},
         "gemini-test-preview.001": {
             "shutdown_date": "2026-10-20", "earliest": true
         }
-    }""")
+    }""",
+        gemini_developer_api_deprecations={
+            "gemini-test": ("gemini-next",),
+            "gemini-deprecated-only": (
+                "gemini-replacement-a",
+                "gemini-replacement-b",
+            ),
+        },
+    )
     monkeypatch.setattr(ModelExpiryChecker, "catalog", catalog)
 
 
@@ -142,3 +152,89 @@ def test_matches_overlapping_model_ids_without_duplicate_diagnostics():
         "gemini-test-preview.001",
         "gemini-test",
     ]
+
+
+@pytest.mark.parametrize("env_value", [None, "", "true", "TRUE", "1"])
+def test_developer_api_deprecations_ignored_by_default(monkeypatch, env_value):
+    if env_value is None:
+        monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+    else:
+        monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", env_value)
+    source = 'MODELS = ["gemini-test", "gemini-deprecated-only"]'
+
+    assert check(source, date(2026, 9, 19)) == []
+
+
+@pytest.mark.parametrize(
+    "env_value", ["false", "False", "FALSE", "0", " false "]
+)
+def test_developer_api_deprecations_enabled_by_env(monkeypatch, env_value):
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", env_value)
+    source = 'MODEL = "gemini-test"\nMODEL = "gemini-deprecated-only"'
+
+    assert check(source, date(2026, 9, 19)) == [
+        (
+            1,
+            8,
+            "LSG003 Gemini model 'gemini-test' is deprecated "
+            "(recommended: gemini-next)",
+            ModelExpiryChecker,
+        ),
+        (
+            2,
+            8,
+            "LSG003 Gemini model 'gemini-deprecated-only' is deprecated "
+            "(recommended: gemini-replacement-a, gemini-replacement-b)",
+            ModelExpiryChecker,
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "today, expected",
+    [
+        (
+            date(2026, 9, 19),
+            [
+                "LSG003 Gemini model 'gemini-test' is deprecated "
+                "(recommended: gemini-next)",
+                "LSG003 Gemini model 'gemini-deprecated-only' is deprecated "
+                "(recommended: gemini-replacement-a, gemini-replacement-b)",
+            ],
+        ),
+        (
+            date(2026, 9, 20),
+            [
+                "LSG002 Gemini model 'gemini-test' shuts down on 2026-10-20 "
+                "(30 days remaining)",
+                "LSG003 Gemini model 'gemini-deprecated-only' is deprecated "
+                "(recommended: gemini-replacement-a, gemini-replacement-b)",
+            ],
+        ),
+        (
+            date(2026, 10, 20),
+            [
+                "LSG001 Gemini model 'gemini-test' "
+                "was shut down on 2026-10-20",
+                "LSG003 Gemini model 'gemini-deprecated-only' is deprecated "
+                "(recommended: gemini-replacement-a, gemini-replacement-b)",
+            ],
+        ),
+    ],
+    ids=["before_window", "window_start", "shutdown"],
+)
+def test_developer_api_deprecation_precedence(monkeypatch, today, expected):
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
+    source = 'MODEL = "gemini-test"\nMODEL = "gemini-deprecated-only"'
+
+    assert check(source, today) == [
+        (line, 8, message, ModelExpiryChecker)
+        for line, message in enumerate(expected, start=1)
+    ]
+
+
+def test_does_not_match_partial_deprecated_only_model_id(monkeypatch):
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "false")
+    source = 'MODEL = "gemini-deprecated-only-extra"'
+
+    assert check(source, date(2026, 9, 19)) == []
